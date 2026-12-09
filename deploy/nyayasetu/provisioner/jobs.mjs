@@ -3,7 +3,7 @@
 // commits, record ids are PocketBase ids, backups are that firm's S3 keys.
 const SUB = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const sub = (s) => SUB.test(s) && !s.includes('--');
-const VERSION = /^[a-f0-9]{7,40}$/;
+const VERSION = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,39}$/;
 const RECORD = /^[a-z0-9]{15}$/;
 const KEY = (firm) => new RegExp(`^s3://[a-z0-9.-]+/nyayasetu/${firm}/(nightly|manual|pre-upgrade)/${firm}-[0-9]{8}-[0-9]{6}-(nightly|manual|pre-upgrade)\\.zip$`);
 

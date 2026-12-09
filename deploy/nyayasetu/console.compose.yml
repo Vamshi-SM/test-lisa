@@ -83,6 +83,7 @@ services:
     environment:
       NS_HOME: ${NS_HOME}
       NS_PROVISIONER_KEY: ${NS_PROVISIONER_KEY}
+      NS_DOMAIN_ROOT: ${NS_DOMAIN_ROOT:-nyayasetu.councilgpt.com}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Same path inside and out: compose files name host paths.
