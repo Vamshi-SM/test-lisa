@@ -72,6 +72,11 @@ services:
       MODEL_COUNCIL_ALT: ${MODEL_COUNCIL_ALT:-}
       ALLOWED_MODELS: ${ALLOWED_MODELS}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_PROJECT: ${GEMINI_PROJECT:-}
+      GEMINI_LOCATION: ${GEMINI_LOCATION:-asia-south1}
+      GEMINI_PRICE_IN: ${GEMINI_PRICE_IN:-0.30}
+      GEMINI_PRICE_OUT: ${GEMINI_PRICE_OUT:-2.50}
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/gcp.json
       OPENROUTER_BUDGET_USD: ${OPENROUTER_BUDGET_USD:-10}
       CONNECTOR_ENC_KEY: ${CONNECTOR_ENC_KEY}
       INDIAN_KANOON_API_KEY: ${INDIAN_KANOON_API_KEY:-}
@@ -79,7 +84,9 @@ services:
       DOC_READER: ${DOC_READER:-model}
       STATE_DIR: /app/engine/state
       CAUSELIST_SOURCE_URL: http://ns-causelist:8797
-    volumes: [engine_state:/app/engine/state]
+    volumes:
+      - engine_state:/app/engine/state
+      - "${NS_HOME}/secrets/gcp.json:/secrets/gcp.json:ro"
     networks: [int]
     depends_on: { pocketbase: { condition: service_healthy } }
     restart: unless-stopped
