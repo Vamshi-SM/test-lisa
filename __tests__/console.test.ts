@@ -10,7 +10,11 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('subdomains', () => {
   const shell = (s: string) => {
-    try { execFileSync('bash', ['-c', `export NS_HOME=$(mktemp -d); source deploy/nyayasetu/lib.sh; validate_sub "$1"`, '_', s], { stdio: 'pipe' }); return true; } catch { return false; }
+    // The value goes into the script itself: Windows bash shims (WSL) drop extra
+    // argv and do not pass environment variables through.
+    const quoted = `'${s.replace(/'/g, `'\\''`)}'`;
+    const cmd = `export NS_HOME=$(mktemp -d); source deploy/nyayasetu/lib.sh; validate_sub ${quoted}`;
+    try { execFileSync('bash', ['-c', cmd], { stdio: 'pipe' }); return true; } catch { return false; }
   };
   it('agrees with the server on every case', () => {
     for (const s of ['medhaslaw', 'reddy-associates', 'Medha', 'a', 'www', 'console', 'x--y', '-x', 'medhaslaw-', 'medhas_law', 'a'.repeat(40), 'nstest']) {

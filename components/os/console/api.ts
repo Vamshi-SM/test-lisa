@@ -26,6 +26,11 @@ export interface NsFirm {
   id: string; sub: string; name: string; server: string; status: 'provisioning' | 'active' | 'failed' | 'suspended' | 'destroyed';
   version: string; previous_version: string; auto_upgrade: boolean; license: License; admin_name: string; admin_email: string;
   usage: any; usage_at: string; last_backup: string; last_error: string; created: string;
+  deployment_type?: 'type2' | 'type3'; deployment_status?: string;
+  gcp_project_id?: string; gcp_region?: string; gcp_zone?: string; gcp_machine_type?: string; boot_disk_gb?: number;
+  instance_name?: string; external_ip?: string; firm_url?: string; terraform_state_prefix?: string;
 }
+export interface Type3Job { id: string; kind: string; status: string; phase: string; attempt: number; max_attempts: number; last_error: string; updated: string }
+export const isType3 = (f: Pick<NsFirm, 'deployment_type'>) => f.deployment_type === 'type3';
 export const DOMAIN_ROOT = 'nyayasetu.councilgpt.com';
 export const inr = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);

@@ -1,6 +1,7 @@
 'use client';
 // Nyaya Setu console: one firm. Its license, people, usage, version and
-// backups, and the history of everything the console did to it.
+// backups, plus the history of everything the console did to it. A Type 3 firm
+// runs on its own VM, so the page shows the deployment job instead.
 import * as React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
@@ -11,10 +12,27 @@ import { PageHeader, Panel, Pill, SectionTitle, Stat } from '@/components/os/ui'
 import { DataTable, ErrorNote, StatGrid } from '@/components/os/admin/shared';
 import { Field, Toggle, selectCls } from '@/components/os/platform/fields';
 import { ago } from '@/components/os/platform/api';
-import { consoleApi, DOMAIN_ROOT, inr, NeedsCode, type License, type NsFirm } from './api';
+import { consoleApi, DOMAIN_ROOT, inr, isType3, NeedsCode, type License, type NsFirm, type Type3Job } from './api';
 import { spendInr, STATUS } from './firms';
 
-interface Detail { firm: NsFirm; events: { id: string; kind: string; summary: string; created: string; by: string; detail?: any }[]; people: { people?: any[]; invites?: any[]; error?: string } | null }
+interface Detail {
+  firm: NsFirm;
+  job?: Type3Job | null;
+  events: { id: string; kind: string; summary: string; created: string; by: string; detail?: any }[];
+  people: { people?: any[]; invites?: any[]; error?: string } | null;
+}
+
+const PHASES: Record<string, string> = {
+  queued: 'Queued for the worker',
+  init: 'Checking the request',
+  plan: 'Planning the VM',
+  apply: 'Applying',
+  secret_upload: 'Copying the firm secret',
+  vm_starting: 'Starting the VM and building the app',
+  readiness: 'Waiting for the app to answer',
+  destroy: 'Removing the VM',
+  complete: 'Done',
+};
 
 export function ConsoleFirm({ sub }: { sub: string }) {
   const [d, setD] = React.useState<Detail | null>(null);
@@ -25,6 +43,7 @@ export function ConsoleFirm({ sub }: { sub: string }) {
     catch (e: any) { if (!(e instanceof NeedsCode)) setError(e?.message || 'Could not load'); }
   }, [sub]);
   React.useEffect(() => { void load(); }, [load]);
+  const t3 = !!d && isType3(d.firm);
   // A job is running while its latest event is a .started one (the newest event comes first).
   const working = d?.firm.status === 'provisioning' || !!d?.events[0]?.kind.endsWith('.started');
   const locked = !!busy || working;
@@ -46,17 +65,44 @@ export function ConsoleFirm({ sub }: { sub: string }) {
   const f = d.firm;
   const u = f.usage || {};
   const invite = d.events.find((e) => e.kind === 'provision.firm')?.detail?.invite_link;
+  const job = d.job || null;
+  const address = t3 && f.firm_url ? f.firm_url.replace(/^https?:\/\//, '') : `${f.sub}.${DOMAIN_ROOT}`;
 
   return (
     <div className="space-y-6">
       <Link href="/console" className="inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" />Firms</Link>
       <PageHeader
         title={f.name}
-        meta={<span className="inline-flex flex-wrap items-center gap-2"><Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill><a href={`https://${f.sub}.${DOMAIN_ROOT}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">{f.sub}.{DOMAIN_ROOT}<ExternalLink className="size-3" /></a></span>}
+        meta={<span className="inline-flex flex-wrap items-center gap-2">
+          <Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill>
+          {t3 && <span className="text-xs text-muted-foreground">own VM</span>}
+          {t3 && !f.firm_url
+            ? <span className="text-muted-foreground">{address}</span>
+            : <a href={t3 ? f.firm_url : `https://${address}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">{address}<ExternalLink className="size-3" /></a>}
+        </span>}
         actions={<Button size="sm" variant="ghost" onClick={load} aria-label="Refresh"><RefreshCw /></Button>}
       />
-      {f.status === 'provisioning' && <Panel className="flex items-center gap-3 p-4 text-[13.5px]"><Loader2 className="size-4 animate-spin" />Starting the instance: containers, then the firm and its admin. This takes a few minutes; you can leave this page.</Panel>}
-      {f.status === 'failed' && (
+      {f.status === 'provisioning' && !t3 && <Panel className="flex items-center gap-3 p-4 text-[13.5px]"><Loader2 className="size-4 animate-spin" />Starting the instance: containers, then the firm and its admin. This takes a few minutes; you can leave this page.</Panel>}
+      {t3 && f.status !== 'active' && f.status !== 'destroyed' && (
+        <Panel className="space-y-2 p-4 text-[13.5px]">
+          <div className="flex items-center gap-3">
+            {f.status === 'failed' ? <span className="font-medium">Deployment failed</span> : <><Loader2 className="size-4 animate-spin" /><span className="font-medium">{job ? PHASES[job.phase] || job.phase : 'Waiting for the worker'}</span></>}
+          </div>
+          {job && (
+            <p className="text-muted-foreground">
+              {f.gcp_machine_type}, {f.boot_disk_gb} GB in {f.gcp_zone} · attempt {job.attempt || 1} of {job.max_attempts} · {job.status}
+              {job.updated && <span> · updated {ago(job.updated)}</span>}
+            </p>
+          )}
+          {f.status !== 'failed' && f.deployment_status !== 'destroying' && <p className="text-muted-foreground">The first boot builds five Docker images, so 20 to 45 minutes is normal. You can leave this page.</p>}
+          {(f.last_error || job?.last_error) && <ErrorNote message={f.last_error || job?.last_error || ''} />}
+          {f.status === 'failed' && <div><Button size="sm" onClick={() => act('retry', {}, 'Another attempt is queued')} disabled={!!busy}>{busy === 'retry' && <Loader2 className="animate-spin" />}Try again</Button></div>}
+        </Panel>
+      )}
+      {t3 && f.status === 'active' && f.deployment_status === 'destroying' && (
+        <Panel className="flex items-center gap-3 p-4 text-[13.5px]"><Loader2 className="size-4 animate-spin" />Removing the VM and its secret. The firm records stay here.</Panel>
+      )}
+      {f.status === 'failed' && !t3 && (
         <Panel className="space-y-3 p-4">
           <ErrorNote message={f.last_error || 'Provisioning failed'} />
           <Button size="sm" onClick={() => act('retry', {}, 'Trying again')} disabled={!!busy}>{busy === 'retry' && <Loader2 className="animate-spin" />}Clean up and try again</Button>
@@ -70,33 +116,59 @@ export function ConsoleFirm({ sub }: { sub: string }) {
         </Panel>
       )}
 
-      <StatGrid>
-        <Stat label="AI this month" value={inr(spendInr(f))} hint={f.license?.budget_inr ? `of ${inr(f.license.budget_inr)}` : 'no cap'} tone={u.hold === 'budget' ? 'judgment' : undefined} />
-        <Stat label="People" value={`${u.active_people ?? 0} of ${f.license?.seats ?? '?'}`} hint={u.invited ? `${u.invited} invited` : undefined} />
-        <Stat label="Cases" value={u.cases ?? '·'} hint={u.documents != null ? `${u.documents} documents` : undefined} />
-        <Stat label="Voice and transcription" value={`${Math.round((u.voice_minutes || 0) + (u.transcribe_minutes || 0))} min`} hint={f.usage_at ? `updated ${ago(f.usage_at)}` : undefined} />
-      </StatGrid>
-      {u.hold && <ErrorNote message={u.hold_message} />}
-
-      {f.status !== 'provisioning' && f.status !== 'failed' && <LicenseForm firm={f} busy={busy === 'license'} onSave={(l) => act('license', l, 'License saved')} />}
-
-      <Panel className="space-y-3 p-5">
-        <SectionTitle>Version and backups</SectionTitle>
-        <div className="grid gap-3 text-[13.5px] sm:grid-cols-2">
-          <div>Running <code className="text-xs">{f.version || '·'}</code>{f.previous_version && <span className="text-muted-foreground"> (was <code className="text-xs">{f.previous_version}</code>)</span>}</div>
-          <div className="text-muted-foreground">Last backup: {f.last_backup ? ago(f.last_backup.split(' ')[0]) : 'not yet'} · nightly at 1:30</div>
-        </div>
-        <Toggle checked={f.auto_upgrade} onChange={(on) => act('auto-upgrade', { on }, on ? 'Auto-upgrade on' : 'Auto-upgrade off')} title="Auto-upgrade" body="Move to each new version at 2:00 India time, with a backup first." />
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={locked || f.status !== 'active'} onClick={() => act('upgrade', {}, 'Upgrade started: backup first')}>Upgrade to newest</Button>
-          <Button size="sm" variant="outline" disabled={locked || !f.previous_version} onClick={() => { if (window.confirm(`Roll ${f.name} back to ${f.previous_version}? Data returns to the backup taken before the upgrade.`)) void act('rollback', {}, 'Rollback started'); }}>Roll back</Button>
-          <Button size="sm" variant="outline" disabled={locked || f.status !== 'active'} onClick={() => act('backup', {}, 'Backup started')}>Back up now</Button>
-          {f.status === 'active' && <Button size="sm" variant="ghost" disabled={locked} onClick={() => { if (window.confirm(`Suspend ${f.name}? Its site stops until you resume it. Data is kept.`)) void act('suspend', {}, 'Suspending'); }}>Suspend</Button>}
-          {f.status === 'suspended' && <Button size="sm" disabled={locked} onClick={() => act('resume', {}, 'Resuming')}>Resume</Button>}
-        </div>
-      </Panel>
-
-      {d.people && <People firm={f} data={d.people} busy={busy} act={act} />}
+      {t3 ? (
+        <Panel className="space-y-3 p-5">
+          <SectionTitle>Deployment</SectionTitle>
+          <DataTable>
+            <tbody>
+              <tr><td className="text-muted-foreground">Machine</td><td>{f.gcp_machine_type || '·'} · {f.boot_disk_gb || '·'} GB</td></tr>
+              <tr><td className="text-muted-foreground">Zone</td><td>{f.gcp_zone || '·'}</td></tr>
+              <tr><td className="text-muted-foreground">Instance</td><td>{f.instance_name || 'not yet'}</td></tr>
+              <tr><td className="text-muted-foreground">Address</td><td>{f.external_ip || 'not yet'}</td></tr>
+              <tr><td className="text-muted-foreground">State</td><td><code className="text-xs">{f.terraform_state_prefix || '·'}</code></td></tr>
+              <tr><td className="text-muted-foreground">License</td><td>{f.license?.seats ?? '·'} seats{f.license?.expires_on ? `, until ${new Date(`${f.license.expires_on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ', no end date'}</td></tr>
+              <tr><td className="text-muted-foreground">Admin</td><td>{f.admin_name} · {f.admin_email}</td></tr>
+            </tbody>
+          </DataTable>
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={locked || f.status === 'destroyed' || f.deployment_status === 'destroying'}
+              onClick={() => { if (window.confirm(`Remove ${f.name}? Its VM, disk, service account and secret are destroyed. The firm's records stay here.`)) void act('destroy', {}, 'Removal queued'); }}
+            >
+              {busy === 'destroy' && <Loader2 className="animate-spin" />}Remove the VM
+            </Button>
+          </div>
+        </Panel>
+      ) : (
+        <>
+          <StatGrid>
+            <Stat label="AI this month" value={inr(spendInr(f))} hint={f.license?.budget_inr ? `of ${inr(f.license.budget_inr)}` : 'no cap'} tone={u.hold === 'budget' ? 'judgment' : undefined} />
+            <Stat label="People" value={`${u.active_people ?? 0} of ${f.license?.seats ?? '?'}`} hint={u.invited ? `${u.invited} invited` : undefined} />
+            <Stat label="Cases" value={u.cases ?? '·'} hint={u.documents != null ? `${u.documents} documents` : undefined} />
+            <Stat label="Voice and transcription" value={`${Math.round((u.voice_minutes || 0) + (u.transcribe_minutes || 0))} min`} hint={f.usage_at ? `updated ${ago(f.usage_at)}` : undefined} />
+          </StatGrid>
+          {u.hold && <ErrorNote message={u.hold_message} />}
+          {f.status !== 'provisioning' && f.status !== 'failed' && <LicenseForm firm={f} busy={busy === 'license'} onSave={(l) => act('license', l, 'License saved')} />}
+          <Panel className="space-y-3 p-5">
+            <SectionTitle>Version and backups</SectionTitle>
+            <div className="grid gap-3 text-[13.5px] sm:grid-cols-2">
+              <div>Running <code className="text-xs">{f.version || '·'}</code>{f.previous_version && <span className="text-muted-foreground"> (was <code className="text-xs">{f.previous_version}</code>)</span>}</div>
+              <div className="text-muted-foreground">Last backup: {f.last_backup ? ago(f.last_backup.split(' ')[0]) : 'not yet'} · nightly at 1:30</div>
+            </div>
+            <Toggle checked={f.auto_upgrade} onChange={(on) => act('auto-upgrade', { on }, on ? 'Auto-upgrade on' : 'Auto-upgrade off')} title="Auto-upgrade" body="Move to each new version at 2:00 India time, with a backup first." />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={locked || f.status !== 'active'} onClick={() => act('upgrade', {}, 'Upgrade started: backup first')}>Upgrade to newest</Button>
+              <Button size="sm" variant="outline" disabled={locked || !f.previous_version} onClick={() => { if (window.confirm(`Roll ${f.name} back to ${f.previous_version}? Data returns to the backup taken before the upgrade.`)) void act('rollback', {}, 'Rollback started'); }}>Roll back</Button>
+              <Button size="sm" variant="outline" disabled={locked || f.status !== 'active'} onClick={() => act('backup', {}, 'Backup started')}>Back up now</Button>
+              {f.status === 'active' && <Button size="sm" variant="ghost" disabled={locked} onClick={() => { if (window.confirm(`Suspend ${f.name}? Its site stops until you resume it. Data is kept.`)) void act('suspend', {}, 'Suspending'); }}>Suspend</Button>}
+              {f.status === 'suspended' && <Button size="sm" disabled={locked} onClick={() => act('resume', {}, 'Resuming')}>Resume</Button>}
+            </div>
+          </Panel>
+          {d.people && <People firm={f} data={d.people} busy={busy} act={act} />}
+        </>
+      )}
 
       <Panel className="p-5">
         <SectionTitle>History</SectionTitle>

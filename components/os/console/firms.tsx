@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState, PageHeader, Pill, Progress } from '@/components/os/ui';
 import { DataTable, ErrorNote, TableSkeleton } from '@/components/os/admin/shared';
 import { ago } from '@/components/os/platform/api';
-import { consoleApi, DOMAIN_ROOT, inr, NeedsCode, type NsFirm } from './api';
+import { consoleApi, DOMAIN_ROOT, inr, isType3, NeedsCode, type NsFirm } from './api';
 
 export const STATUS: Record<NsFirm['status'], { label: string; tone: 'ok' | 'run' | 'judgment' | 'blocked' | 'muted' }> = {
   provisioning: { label: 'Starting', tone: 'run' }, active: { label: 'Live', tone: 'ok' }, failed: { label: 'Failed', tone: 'blocked' },
@@ -64,9 +64,17 @@ export function ConsoleFirms() {
                 <tr key={f.id} className="hover:bg-muted/40">
                   <td>
                     <Link href={`/console/firms/${f.sub}`} className="font-medium hover:underline">{f.name}</Link>
-                    <div className="text-xs text-muted-foreground">{f.sub}.{DOMAIN_ROOT}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {isType3(f)
+                        ? (f.firm_url ? f.firm_url.replace(/^https?:\/\//, '') : `${f.sub} · own VM`)
+                        : `${f.sub}.${DOMAIN_ROOT}`}
+                    </div>
                   </td>
-                  <td><Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill>{f.usage?.hold && <div className="mt-1 text-xs text-judgment">{f.usage.hold === 'expired' ? 'License ended' : 'Budget used'}</div>}</td>
+                  <td>
+                    <Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill>
+                    {isType3(f) && f.status === 'active' && <div className="mt-1 text-xs text-muted-foreground">own VM</div>}
+                    {f.usage?.hold && <div className="mt-1 text-xs text-judgment">{f.usage.hold === 'expired' ? 'License ended' : 'Budget used'}</div>}
+                  </td>
                   <td className="tabular-nums">{f.usage ? `${f.usage.active_people ?? 0} of ${f.license?.seats ?? '?'}` : '·'}</td>
                   <td className="tabular-nums">{f.usage?.cases ?? '·'}</td>
                   <td className="min-w-40">

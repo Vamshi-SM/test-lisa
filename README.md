@@ -162,6 +162,9 @@ Two Cloud Run services in the same GCP project (`lisa-councilgpt`):
 Everything — IAM, secrets, Cloud Tasks, PocketBase schema, FCM, the staging/prod split, and
 a deploy cheat-sheet — is in **[`docs/INFRASTRUCTURE.md`](./docs/INFRASTRUCTURE.md)**.
 
+Dedicated VM per firm (Type 3: project bootstrap, secret, worker, firm creation, cleanup) is in
+**[`docs/TYPE3-DEPLOYMENT.md`](./docs/TYPE3-DEPLOYMENT.md)**.
+
 ---
 
 ## Documentation
@@ -169,6 +172,7 @@ a deploy cheat-sheet — is in **[`docs/INFRASTRUCTURE.md`](./docs/INFRASTRUCTUR
 - [`docs/V4.md`](./docs/V4.md) — **v4: firm tenancy, deep retrieval, firm knowledge, matter cost attribution**
 - [`docs/V3.md`](./docs/V3.md) — **v3: model router, conversation continuity, skills, docx toolkit, what changed and why**
 - [`docs/INFRASTRUCTURE.md`](./docs/INFRASTRUCTURE.md) — **infra & deployment, A → Z**
+- [`docs/TYPE3-DEPLOYMENT.md`](./docs/TYPE3-DEPLOYMENT.md) — **dedicated VM per firm (Type 3), end to end**
 - [`docs/MOBILE.md`](./docs/MOBILE.md) — **mobile integration & API endpoints** (Flutter)
 - [`docs/api-documentation.md`](./docs/api-documentation.md) — web API reference
 - [`docs/user-guide.md`](./docs/user-guide.md) — end-user guide
