@@ -14,6 +14,7 @@ import { COUNTRY } from './country.js';
 import { zdrProviders, zdrRouting } from './workflow/zdr.js';
 import { RELAY_PORT, startRelay } from './workflow/or-relay.js';
 import { makeLanes } from './lanes.js';
+import { callGemini } from './gemini.js';
 
 // Provider selection (LLM_PROVIDER):
 //  - subscription (local dev): the Claude Code login; strip every other route.
@@ -37,6 +38,11 @@ if (PROVIDER === 'anthropic') {
   // The relay holds the real key; the CLI only needs a value to send.
   process.env.ANTHROPIC_API_KEY = 'relay';
   void startRelay().catch((err) => { console.error('[openrouter-relay] could not start:', err?.message || err); });
+} else if (PROVIDER === 'gemini') {
+  // Google Gemini on Vertex AI. Project and location are explicit; a missing
+  // key fails closed rather than falling back to another provider.
+  if (!process.env.GEMINI_PROJECT && !process.env.GCP_PROJECT) throw new Error('LLM_PROVIDER=gemini requires GEMINI_PROJECT (or GCP_PROJECT), failing closed.');
+  for (const k of ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN']) delete process.env[k];
 } else if (PROVIDER === 'bedrock') {
   process.env.CLAUDE_CODE_USE_BEDROCK = '1';
   for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[k];
@@ -115,7 +121,7 @@ export async function llm<S extends z.ZodTypeAny>(call: LlmCall<S>): Promise<Llm
   // House style and the country's jurisdiction rule are added after hashing so
   // recorded fixtures still replay (the country code is in the hash instead).
   const styled = { ...call, system: call.system + STYLE_RULE + COUNTRY.rule };
-  const res = await inLane(call.purpose, () => (call.model.startsWith('openrouter:') ? callOpenRouter(styled, requestHash) : callOnce(styled, requestHash)));
+  const res = await inLane(call.purpose, () => (PROVIDER === 'gemini' ? callGemini(styled, requestHash) : call.model.startsWith('openrouter:') ? callOpenRouter(styled, requestHash) : callOnce(styled, requestHash)));
   if (call.model.startsWith('openrouter:')) recordOpenRouterSpend(res.costUsd, call.purpose.split(/[.:]/)[0]);
   if (config.recordDir) {
     mkdirSync(config.recordDir, { recursive: true });

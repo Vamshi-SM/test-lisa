@@ -337,6 +337,13 @@ cmd_import_shared() {
     "$img" npx tsx scripts/ns-import-shared.ts import --in /data --admin-email "$admin"
 }
 
+cmd_gcp_provision() {
+  local record="${1:?console record id}"
+  [[ "$record" =~ ^[a-z0-9]{15}$ ]] || die "invalid console record id"
+  command -v terraform >/dev/null || die "Terraform is not installed in the provisioner"
+  node "$NS_DIR/provisioner/gcp-deploy.mjs" "$record"
+}
+
 c="${1:-}"; shift || true
 case "$c" in
   build) cmd_build "$@" ;;
@@ -355,6 +362,7 @@ case "$c" in
   status) cmd_status "$@" ;;
   versions) cmd_versions ;;
   onboard) cmd_onboard "$@" ;;
+  gcp-provision) cmd_gcp_provision "$@" ;;
   prune) cmd_prune ;;
   import-shared) cmd_import_shared "$@" ;;
   *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;

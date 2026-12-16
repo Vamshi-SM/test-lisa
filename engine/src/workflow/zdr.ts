@@ -5,16 +5,20 @@
 // and shown in Admin. Requests also carry zdr: true and data_collection: deny,
 // so OpenRouter itself refuses a non-ZDR route.
 
+// OpenRouter renamed its ZDR endpoint tags in December 2026: the region suffix
+// is gone ("azure/us" is now "azure", "amazon-bedrock/us-east-1" is now
+// "amazon-bedrock"). The old names are kept after the new ones so a rename
+// back, or a staggered rollout, does not block every model again.
 /** Model -> its ZDR endpoints, in order of preference. US regions first. */
 export const ZDR_PINS: Record<string, string[]> = {
-  'openai/gpt-6.1-sol': ['azure/us'],
-  'openai/gpt-6-sol': ['azure/us'],
-  'openai/gpt-6-luna': ['azure/us'],
-  'anthropic/claude-opus-5.5': ['amazon-bedrock/us-east-1', 'google-vertex/us'],
-  'anthropic/claude-sonnet-5.5': ['google-vertex/us'],
-  'anthropic/claude-sonnet-5': ['amazon-bedrock/us-east-1', 'google-vertex/us'],
+  'openai/gpt-6.1-sol': ['azure', 'azure/us', 'openai'],
+  'openai/gpt-6-sol': ['azure', 'azure/us', 'openai'],
+  'openai/gpt-6-luna': ['azure', 'azure/us', 'openai'],
+  'anthropic/claude-opus-5.5': ['amazon-bedrock', 'amazon-bedrock/us-east-1', 'google-vertex/global', 'google-vertex/us'],
+  'anthropic/claude-sonnet-5.5': ['google-vertex/global', 'google-vertex/us', 'amazon-bedrock'],
+  'anthropic/claude-sonnet-5': ['amazon-bedrock', 'amazon-bedrock/us-east-1', 'google-vertex/global', 'google-vertex/us'],
   'google/gemini-3.8-flash': ['google-vertex/global'],
-  'typesafe/jev-1.13': ['typesafe'],
+  'typesafe/jev-1.13': ['typesafe/zdr', 'typesafe'],
   'perplexity/pplx-decider-v1.1-27b': ['perplexity'],
   'inception/mercury-decide': ['inception'],
 };

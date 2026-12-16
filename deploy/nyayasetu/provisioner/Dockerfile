@@ -1,8 +1,11 @@
 # Nyaya Setu provisioner: runs `ns` jobs for the console. Holds the Docker
 # socket, so it sits only on the console's private network and accepts only
 # signed requests (sign.mjs).
+FROM hashicorp/terraform:1.11.4 AS terraform
+
 FROM docker:27-cli
 RUN apk add --no-cache bash nodejs aws-cli coreutils procps curl
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
 WORKDIR /srv
 COPY server.mjs sign.mjs jobs.mjs ./
 ENV NS_HOME=/opt/nyayasetu

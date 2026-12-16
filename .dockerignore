@@ -15,6 +15,12 @@ tsconfig.tsbuildinfo
 
 # Cloud credentials are mounted at runtime, never baked into images
 .secrets
+**/.terraform
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfplan
+**/terraform.tfvars
+**/terraform.tfvars.json
 
 # The phone app (Flutter) is built separately; keep it out of server images.
 os-mobile

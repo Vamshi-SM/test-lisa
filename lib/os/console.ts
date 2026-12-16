@@ -45,12 +45,12 @@ async function provisionerFetch(path: string, method: 'GET' | 'POST', body = '')
 
 export interface Job { id: string; cmd: string; args: string[]; status: 'queued' | 'running' | 'done' | 'failed'; output: string; log: string; code?: number }
 
-export const startJob = (cmd: string, args: string[] = []) => provisionerFetch('/jobs', 'POST', JSON.stringify({ cmd, args })) as Promise<{ id: string }>;
+export const startJob = (cmd: string, args: string[] = [], payload?: unknown) => provisionerFetch('/jobs', 'POST', JSON.stringify({ cmd, args, ...(payload === undefined ? {} : { payload }) })) as Promise<{ id: string }>;
 export const jobStatus = (id: string) => provisionerFetch(`/jobs/${id}`, 'GET') as Promise<Job>;
 
 /** Start a job and wait for it (polling), up to `timeoutMs`. */
-export async function runJob(cmd: string, args: string[] = [], timeoutMs = 20 * 60_000): Promise<Job> {
-  const { id } = await startJob(cmd, args);
+export async function runJob(cmd: string, args: string[] = [], timeoutMs = 20 * 60_000, payload?: unknown): Promise<Job> {
+  const { id } = await startJob(cmd, args, payload);
   const until = Date.now() + timeoutMs;
   for (;;) {
     await new Promise((r) => setTimeout(r, 3000));
@@ -67,8 +67,9 @@ export function jobJson<T = any>(j: Job): T | null {
 }
 
 /** Call a firm instance's console API (/api/ns/*) with its key. */
-export async function instanceApi<T = any>(sub: string, key: string, path: string, init: { method?: string; json?: unknown; timeoutMs?: number } = {}): Promise<T> {
-  const res = await fetch(`http://ns-${sub}-app:3000/api/ns${path}`, {
+export async function instanceApi<T = any>(sub: string, key: string, path: string, init: { method?: string; json?: unknown; timeoutMs?: number; baseUrl?: string } = {}): Promise<T> {
+  const baseUrl = init.baseUrl ? init.baseUrl.replace(/\/+$/, '') : `http://ns-${sub}-app:3000`;
+  const res = await fetch(`${baseUrl}/api/ns${path}`, {
     method: init.method || (init.json !== undefined ? 'POST' : 'GET'),
     headers: { Authorization: `Bearer ${key}`, ...(init.json !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: init.json !== undefined ? JSON.stringify(init.json) : undefined,

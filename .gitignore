@@ -193,6 +193,14 @@ benchmarking/graph-bench/docket/
 # Local cloud credentials (service account keys)
 .secrets/
 
+# Terraform working data and plans; provider lockfiles are intentionally tracked.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+**/terraform.tfvars
+**/terraform.tfvars.json
+
 # Private runbook with live credentials (DEPLOYMENT.private.md)
 *.private.md
 

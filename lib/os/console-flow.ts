@@ -4,6 +4,7 @@
 import { adminPb } from './server';
 import { budgetUsd, normaliseLicense } from './license';
 import { domainFor, instanceApi, jobJson, nsEvent, runJob } from './console';
+import type { GcpProvisionPayload } from './gcp-deployment';
 
 async function setFirm(id: string, data: Record<string, unknown>) {
   const pb = await adminPb();
@@ -15,6 +16,62 @@ export async function provisionFirm(id: string, by: string, retry = false) {
   const pb = await adminPb();
   const f = await pb.collection('ns_firms').getOne<any>(id);
   const license = normaliseLicense(f.license);
+  if (f.deployment_mode === 'gcp') {
+    const payload: GcpProvisionPayload = {
+      record_id: id,
+      project_id: f.project_id,
+      region: f.region,
+      zone: f.zone,
+      firm_slug: f.sub,
+      firm_name: f.name,
+      admin_name: f.admin_name,
+      admin_email: f.admin_email,
+      license,
+      machine_type: f.machine_type,
+      boot_disk_gb: f.boot_disk_gb,
+      letsencrypt_email: f.letsencrypt_email || f.admin_email,
+      retry,
+    };
+    try {
+      await nsEvent(id, retry ? 'provision.retry' : 'provision.gcp.started', `${retry ? 'Resuming' : 'Starting'} dedicated GCP deployment in ${f.project_id}`, {}, by);
+      const job = await runJob('gcp-provision', [id], 120 * 60_000, payload);
+      const out = jobJson<{
+        ok: boolean;
+        instance_name: string;
+        external_ip: string;
+        firm_url: string;
+        version: string;
+        console_key: string;
+        invite?: { email: string; link: string; emailed: boolean } | null;
+      }>(job);
+      if (job.status !== 'done' || !out?.ok || !out.console_key) {
+        throw new Error(job.log.trim().split('\n').slice(-3).join(' ') || 'Dedicated GCP provisioning failed');
+      }
+      const site = new URL(out.firm_url);
+      if (site.protocol !== 'https:' || !site.hostname.startsWith(`${f.sub}.`) || !site.hostname.endsWith('.sslip.io')) {
+        throw new Error('Provisioner returned an unexpected firm URL');
+      }
+      if (!out.instance_name || !out.external_ip || !out.version) throw new Error('Provisioner returned incomplete deployment details');
+      await setFirm(id, {
+        status: 'active',
+        instance_name: out.instance_name,
+        external_ip: out.external_ip,
+        firm_url: out.firm_url,
+        version: out.version,
+        console_key: out.console_key,
+        last_error: '',
+      });
+      await nsEvent(id, 'provision.firm', out.invite
+        ? `Firm is live; invitation ${out.invite.emailed ? 'emailed' : 'NOT emailed'} to ${out.invite.email}`
+        : 'Firm is live; no new invitation was needed', { invite_link: out.invite?.link || '' }, by);
+      await nsEvent(id, 'provision.done', `${out.firm_url} is live in ${f.project_id}`, {}, by);
+    } catch (e: any) {
+      const message = String(e?.message || e).slice(0, 4000);
+      await setFirm(id, { status: 'failed', last_error: message });
+      await nsEvent(id, 'provision.failed', message.slice(0, 900), {}, by);
+    }
+    return;
+  }
   try {
     if (retry) { await nsEvent(id, 'provision.cleanup', 'Removing what the failed attempt left', {}, by); await runJob('destroy', [f.sub, '--only-if', id], 10 * 60_000); }
     const newest = jobJson<{ versions: string[] }>(await runJob('status', ['--json'], 60_000))?.versions?.[0];
@@ -41,6 +98,7 @@ export async function provisionFirm(id: string, by: string, retry = false) {
 export async function firmJob(id: string, action: 'upgrade' | 'rollback' | 'backup' | 'suspend' | 'resume', by: string, version = '') {
   const pb = await adminPb();
   const f = await pb.collection('ns_firms').getOne<any>(id);
+  if (f.deployment_mode === 'gcp') throw new Error('This action is not available for dedicated GCP deployments yet');
   const args = action === 'upgrade' ? [f.sub, ...(version ? [version] : [])] : action === 'backup' ? [f.sub, 'manual'] : [f.sub];
   await nsEvent(id, `${action}.started`, `${action[0].toUpperCase()}${action.slice(1)} started${version ? ` (${version})` : ''}`, {}, by);
   const job = await runJob(action, args, 30 * 60_000);
@@ -70,7 +128,7 @@ export async function refreshUsage() {
   for (const f of firms) {
     if (!f.console_key || f.status !== 'active') continue;
     try {
-      const usage = await instanceApi(f.sub, f.console_key, '/usage', { timeoutMs: 30_000 });
+      const usage = await instanceApi(f.sub, f.console_key, '/usage', { timeoutMs: 30_000, baseUrl: f.deployment_mode === 'gcp' ? f.firm_url : undefined });
       await pb.collection('ns_firms').update(f.id, { usage, usage_at: new Date().toISOString() });
     } catch (e: any) {
       await pb.collection('ns_firms').update(f.id, { usage: { ...(f.usage || {}), error: String(e?.message || e).slice(0, 300) }, usage_at: new Date().toISOString() });
@@ -84,7 +142,8 @@ export async function autoUpgrade() {
   const versions = (jobJson<{ versions: string[] }>(await runJob('status', ['--json'], 60_000))?.versions || []).filter(Boolean);
   const newest = versions[0];
   if (!newest) return;
-  const firms = await pb.collection('ns_firms').getFullList<any>({ filter: 'status = "active" && auto_upgrade = true' });
+  const firms = (await pb.collection('ns_firms').getFullList<any>({ filter: 'status = "active" && auto_upgrade = true' }))
+    .filter((f) => f.deployment_mode !== 'gcp');
   for (const f of firms) if (f.version && f.version !== newest) await firmJob(f.id, 'upgrade', 'auto-upgrade', newest);
 }
 

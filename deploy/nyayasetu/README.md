@@ -1,6 +1,6 @@
 # Nyaya Setu on the India server
 
-Each firm gets a private instance at `https://<sub>.nyayasetu.councilgpt.com`. The super admin console is at `https://nyayasetu.councilgpt.com`. Everything sits beside the live site (`app.in.councilgpt.com`) and touches it in only one way: its Traefik container is attached to each `ns-*-edge` network at runtime.
+The super admin console is at `https://nyayasetu.councilgpt.com`. Onboarding can provision a firm on the existing India server, or create a dedicated VM in the firm's own GCP project. Dedicated deployments use the firm's external IP with a temporary `sslip.io` hostname and are not attached to the India server's Docker networks.
 
 ## Layout
 
@@ -21,6 +21,45 @@ Each firm gets a private instance at `https://<sub>.nyayasetu.councilgpt.com`. T
   - `ns-console-provisioner`: runs `ns`; holds the Docker socket; private network only;
   - `ns-causelist`: the shared High Court cause-list reader.
 - **Each firm** (`ns-<sub>`): `ns-<sub>-app`, `ns-<sub>-pb`, `engine`, `voice`, `gotenberg`, on the networks `ns-<sub>-int` and `ns-<sub>-edge`.
+- **Dedicated GCP firm**: its own Compute Engine VM, running the same firm containers behind its own Traefik instance. The console records its project, VM, address and status.
+
+## Dedicated GCP onboarding
+
+The central provisioner runs Terraform using the service account attached to
+the central console VM. In `/opt/nyayasetu/console/.env`, configure:
+
+```env
+NS_GCP_DEPLOYER_SERVICE_ACCOUNT=<central-vm-service-account-email>
+NS_GCP_TERRAFORM_STATE_BUCKET=<private-versioned-gcs-bucket-in-the-central-project>
+NS_GCP_GIT_REPO=https://github.com/Vamshi-SM/test-lisa.git
+NS_GCP_GIT_REF=v5-india-001
+```
+
+The configured service-account email must match the identity attached to the
+central VM, which must have the `cloud-platform` OAuth scope. The central
+identity also needs object read/write access to the state bucket. Rebuild and
+restart the console after changing its environment.
+The provisioner image includes Terraform and persists a separate GCS backend
+prefix for every firm record.
+
+Before pressing **Start the instance**, the firm project owner must enable
+billing and the Compute Engine and Secret Manager APIs, then grant the central
+service account project-scoped permissions to manage Compute Engine resources,
+create/attach a runtime service account, and create Secret Manager secrets and
+their IAM bindings. A restricted custom role is preferred. The target project
+must have a `default` VPC network and enough quota for the selected VM.
+
+The form accepts only the project ID, region/zone, an approved E2 machine type,
+disk size and certificate email. It does not accept a service-account key.
+Runtime configuration is copied from the central host into per-firm Secret
+Manager secrets; Terraform state contains resource metadata, not those secret
+values. Each firm VM can read only its own runtime secrets. VM, disk, egress,
+and Secret Manager charges are billed to the firm's project.
+
+For dedicated deployments, the console currently supports firm/license/people
+management and usage polling. Container upgrade, backup, suspend/resume and
+automatic-upgrade actions remain available only for firms on the existing
+India server.
 
 ## Everyday commands
 

@@ -26,6 +26,15 @@ export function claudeRun(): ClaudeRun {
       retention: 'Anthropic commercial terms: no training on customer data; standard retention up to 30 days',
     };
   }
+  if (PROVIDER === 'gemini') {
+    const loc = process.env.GEMINI_LOCATION || 'asia-south1';
+    const region: Region = /^asia-south/.test(loc) ? 'IN' : loc === 'global' ? 'GLOBAL' : 'US';
+    return {
+      provider: 'gemini', region,
+      where: loc === 'global' ? 'Google Vertex AI, global endpoint' : `Google Vertex AI, ${loc}`,
+      retention: 'Google Cloud: prompts and outputs are not used to train models; Vertex AI data governance applies',
+    };
+  }
   if (PROVIDER === 'openrouter') {
     // Every request is pinned to US zero-data-retention endpoints by the relay (workflow/or-relay.ts).
     return { provider: 'openrouter', region: 'US', where: 'OpenRouter, US zero-data-retention endpoints only (AWS Bedrock us-east-1, Google Vertex US)', retention: 'Zero data retention: the serving provider does not store prompts or outputs' };
@@ -49,7 +58,7 @@ export function deployment() {
   return {
     country: COUNTRY.code,
     claude: { ...claude, models: [...byModel].map(([id, roles]) => ({ id, roles })) },
-    reviewer: { model: config.models.councilAlt.replace(/^openrouter:/, ''), running: !!config.models.councilAlt && openrouter, region: 'US' as Region },
+    reviewer: { model: config.models.councilAlt.replace(/^openrouter:/, ''), running: !!config.models.councilAlt && (PROVIDER === 'gemini' || openrouter), region: claude.region },
     decisions: { model: process.env.MODEL_DECISIONS || 'typesafe/jev-1.13', running: openrouter, region: 'US' as Region },
   };
 }
