@@ -46,20 +46,34 @@ export function ConsoleFirm({ sub }: { sub: string }) {
   const f = d.firm;
   const u = f.usage || {};
   const invite = d.events.find((e) => e.kind === 'provision.firm')?.detail?.invite_link;
+  const firmUrl = f.firm_url || (f.deployment_mode === 'shared' ? `https://${f.sub}.${DOMAIN_ROOT}` : '');
 
   return (
     <div className="space-y-6">
       <Link href="/console" className="inline-flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" />Firms</Link>
       <PageHeader
         title={f.name}
-        meta={<span className="inline-flex flex-wrap items-center gap-2"><Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill><a href={`https://${f.sub}.${DOMAIN_ROOT}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">{f.sub}.{DOMAIN_ROOT}<ExternalLink className="size-3" /></a></span>}
+        meta={<span className="inline-flex flex-wrap items-center gap-2"><Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill>{firmUrl ? <a href={firmUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">{firmUrl.replace(/^https:\/\//, '')}<ExternalLink className="size-3" /></a> : <span className="text-muted-foreground">{f.project_id} · {f.region}/{f.zone}</span>}</span>}
         actions={<Button size="sm" variant="ghost" onClick={load} aria-label="Refresh"><RefreshCw /></Button>}
       />
-      {f.status === 'provisioning' && <Panel className="flex items-center gap-3 p-4 text-[13.5px]"><Loader2 className="size-4 animate-spin" />Starting the instance: containers, then the firm and its admin. This takes a few minutes; you can leave this page.</Panel>}
+      {f.status === 'provisioning' && <Panel className="flex items-center gap-3 p-4 text-[13.5px]"><Loader2 className="size-4 animate-spin" />{f.deployment_mode === 'gcp' ? `Creating the VM and firm services in ${f.project_id}. This can take 30–60 minutes; you can leave this page.` : 'Starting the instance: containers, then the firm and its admin. This takes a few minutes; you can leave this page.'}</Panel>}
       {f.status === 'failed' && (
         <Panel className="space-y-3 p-4">
           <ErrorNote message={f.last_error || 'Provisioning failed'} />
-          <Button size="sm" onClick={() => act('retry', {}, 'Trying again')} disabled={!!busy}>{busy === 'retry' && <Loader2 className="animate-spin" />}Clean up and try again</Button>
+          <Button size="sm" onClick={() => act('retry', {}, 'Trying again')} disabled={!!busy}>{busy === 'retry' && <Loader2 className="animate-spin" />}{f.deployment_mode === 'gcp' ? 'Resume deployment' : 'Clean up and try again'}</Button>
+        </Panel>
+      )}
+      {f.deployment_mode === 'gcp' && (
+        <Panel className="space-y-3 p-5">
+          <SectionTitle>Dedicated GCP deployment</SectionTitle>
+          <dl className="grid gap-3 text-[13px] sm:grid-cols-2">
+            <div><dt className="text-muted-foreground">Project</dt><dd className="mt-0.5">{f.project_id}</dd></div>
+            <div><dt className="text-muted-foreground">Region / zone</dt><dd className="mt-0.5">{f.region} / {f.zone}</dd></div>
+            <div><dt className="text-muted-foreground">VM size</dt><dd className="mt-0.5">{f.machine_type}, {f.boot_disk_gb} GB disk</dd></div>
+            <div><dt className="text-muted-foreground">Instance</dt><dd className="mt-0.5">{f.instance_name || 'Provisioning'}</dd></div>
+            <div><dt className="text-muted-foreground">External IP</dt><dd className="mt-0.5">{f.external_ip || 'Provisioning'}</dd></div>
+            {firmUrl && <div><dt className="text-muted-foreground">Firm URL</dt><dd className="mt-0.5 break-all"><a href={firmUrl} target="_blank" rel="noreferrer" className="underline">{firmUrl}</a></dd></div>}
+          </dl>
         </Panel>
       )}
       {invite && f.status === 'active' && (
@@ -80,7 +94,7 @@ export function ConsoleFirm({ sub }: { sub: string }) {
 
       {f.status !== 'provisioning' && f.status !== 'failed' && <LicenseForm firm={f} busy={busy === 'license'} onSave={(l) => act('license', l, 'License saved')} />}
 
-      <Panel className="space-y-3 p-5">
+      {f.deployment_mode !== 'gcp' && <Panel className="space-y-3 p-5">
         <SectionTitle>Version and backups</SectionTitle>
         <div className="grid gap-3 text-[13.5px] sm:grid-cols-2">
           <div>Running <code className="text-xs">{f.version || '·'}</code>{f.previous_version && <span className="text-muted-foreground"> (was <code className="text-xs">{f.previous_version}</code>)</span>}</div>
@@ -94,7 +108,7 @@ export function ConsoleFirm({ sub }: { sub: string }) {
           {f.status === 'active' && <Button size="sm" variant="ghost" disabled={locked} onClick={() => { if (window.confirm(`Suspend ${f.name}? Its site stops until you resume it. Data is kept.`)) void act('suspend', {}, 'Suspending'); }}>Suspend</Button>}
           {f.status === 'suspended' && <Button size="sm" disabled={locked} onClick={() => act('resume', {}, 'Resuming')}>Resume</Button>}
         </div>
-      </Panel>
+      </Panel>}
 
       {d.people && <People firm={f} data={d.people} busy={busy} act={act} />}
 

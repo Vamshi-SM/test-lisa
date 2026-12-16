@@ -25,6 +25,8 @@ export interface License { seats: number; expires_on: string; budget_inr: number
 export interface NsFirm {
   id: string; sub: string; name: string; server: string; status: 'provisioning' | 'active' | 'failed' | 'suspended' | 'destroyed';
   version: string; previous_version: string; auto_upgrade: boolean; license: License; admin_name: string; admin_email: string;
+  deployment_mode: 'shared' | 'gcp'; project_id: string; region: string; zone: string; machine_type: string; boot_disk_gb: number; letsencrypt_email: string;
+  instance_name: string; external_ip: string; firm_url: string;
   usage: any; usage_at: string; last_backup: string; last_error: string; created: string;
 }
 export const DOMAIN_ROOT = 'nyayasetu.councilgpt.com';

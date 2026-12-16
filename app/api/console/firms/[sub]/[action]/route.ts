@@ -28,7 +28,7 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ sub: st
     case 'license': {
       live();
       const l = LicenseSchema.parse(body);
-      await instanceApi(f.sub, f.console_key, '/license', { method: 'PUT', json: l });
+      await instanceApi(f.sub, f.console_key, '/license', { method: 'PUT', json: l, baseUrl: f.deployment_mode === 'gcp' ? f.firm_url : undefined });
       await pb.collection('ns_firms').update(f.id, { license: l });
       await nsEvent(f.id, 'license', `License: ${l.seats} seats, until ${l.expires_on || 'no end date'}, ₹${l.budget_inr.toLocaleString('en-IN')} a month, voice ${l.features.voice ? 'on' : 'off'}, cause lists ${l.features.causelists ? 'on' : 'off'}`, {}, user.email);
       return Response.json({ ok: true });
@@ -36,24 +36,26 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ sub: st
     case 'person': {
       live();
       const p = z.object({ name: z.string().trim().min(1).max(300), email: z.string().trim().toLowerCase().email(), role: z.enum(ROLES) }).parse(body);
-      const r = await instanceApi<{ link: string; emailed: boolean }>(f.sub, f.console_key, '/people', { json: p });
+      const r = await instanceApi<{ link: string; emailed: boolean }>(f.sub, f.console_key, '/people', { json: p, baseUrl: f.deployment_mode === 'gcp' ? f.firm_url : undefined });
       await nsEvent(f.id, 'person.invited', `Invited ${p.name} <${p.email}> as ${p.role}${r.emailed ? '' : ' (email not sent)'}`, {}, user.email);
       return Response.json(r);
     }
     case 'person-state': {
       live();
       const p = z.object({ id: z.string().min(5).max(40), disabled: z.boolean() }).parse(body);
-      await instanceApi(f.sub, f.console_key, `/people/${p.id}`, { method: 'PATCH', json: { disabled: p.disabled } });
+      await instanceApi(f.sub, f.console_key, `/people/${p.id}`, { method: 'PATCH', json: { disabled: p.disabled }, baseUrl: f.deployment_mode === 'gcp' ? f.firm_url : undefined });
       await nsEvent(f.id, p.disabled ? 'person.deactivated' : 'person.reactivated', `${p.disabled ? 'Deactivated' : 'Reactivated'} a person`, {}, user.email);
       return Response.json({ ok: true });
     }
     case 'auto-upgrade': {
+      if (f.deployment_mode === 'gcp') throw new HttpError(409, 'Automatic upgrades are not available for dedicated GCP deployments yet');
       const on = z.object({ on: z.boolean() }).parse(body).on;
       await pb.collection('ns_firms').update(f.id, { auto_upgrade: on });
       await nsEvent(f.id, 'auto-upgrade', `Auto-upgrade ${on ? 'on' : 'off'}`, {}, user.email);
       return Response.json({ ok: true });
     }
     case 'upgrade': case 'rollback': case 'backup': case 'suspend': case 'resume': {
+      if (f.deployment_mode === 'gcp') throw new HttpError(409, 'Instance lifecycle actions are not available for dedicated GCP deployments yet');
       const version = action === 'upgrade' ? z.object({ version: z.string().regex(/^[a-f0-9]{7,40}$/).optional() }).parse(body).version || '' : '';
       void firmJob(f.id, action, user.email, version);
       return Response.json({ started: action }, { status: 202 });

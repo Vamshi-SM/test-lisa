@@ -12,13 +12,15 @@ import { allowed } from './jobs.mjs';
 const KEY = process.env.NS_PROVISIONER_KEY || '';
 if (KEY.length < 32) { console.error('[provisioner] NS_PROVISIONER_KEY is missing or short'); process.exit(1); }
 const jobs = new Map();
-let queue = Promise.resolve();
+let containerQueue = Promise.resolve();
+let gcpQueue = Promise.resolve();
 
 function run(job) {
   return new Promise((resolve) => {
     job.status = 'running';
     job.started = new Date().toISOString();
-    const p = spawn('ns', [job.cmd, ...job.args], { env: process.env });
+    const env = job.payload ? { ...process.env, NS_GCP_JOB_JSON: JSON.stringify(job.payload) } : process.env;
+    const p = spawn('ns', [job.cmd, ...job.args], { env });
     p.on('error', (e) => { job.log += `\n${e.message}`; });
     p.stdout.on('data', (d) => { job.output += d; });
     p.stderr.on('data', (d) => { job.log += d; });
@@ -26,6 +28,7 @@ function run(job) {
       job.status = code === 0 ? 'done' : 'failed';
       job.code = code;
       job.finished = new Date().toISOString();
+      delete job.payload;
       job.output = job.output.slice(-20_000); job.log = job.log.slice(-20_000);
       resolve();
     });
@@ -40,16 +43,23 @@ const server = createServer(async (req, res) => {
   if (!verify(KEY, req.headers['x-ns-ts'], req.method === 'GET' ? req.url : body, req.headers['x-ns-sig'])) return send(401, { error: 'unsigned' });
   if (req.method === 'POST' && req.url === '/jobs') {
     let j; try { j = JSON.parse(body); } catch { return send(400, { error: 'bad json' }); }
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return send(400, { error: 'bad job' });
     const args = Array.isArray(j.args) ? j.args.map(String) : [];
-    if (!allowed(j.cmd, args)) return send(400, { error: 'not allowed' });
-    const job = { id: randomUUID(), cmd: j.cmd, args, status: 'queued', output: '', log: '', created: new Date().toISOString() };
+    if (!allowed(j.cmd, args, j.payload)) return send(400, { error: 'not allowed' });
+    const job = { id: randomUUID(), cmd: j.cmd, args, ...(j.payload === undefined ? {} : { payload: j.payload }), status: 'queued', output: '', log: '', created: new Date().toISOString() };
     jobs.set(job.id, job);
-    queue = queue.then(() => run(job));
+    if (job.cmd === 'gcp-provision') gcpQueue = gcpQueue.then(() => run(job));
+    else containerQueue = containerQueue.then(() => run(job));
     for (const [id, old] of jobs) if (Date.now() - Date.parse(old.created) > 24 * 3600_000) jobs.delete(id);
     return send(202, { id: job.id });
   }
   const m = req.method === 'GET' && req.url.match(/^\/jobs\/([0-9a-f-]{36})$/);
-  if (m) { const job = jobs.get(m[1]); return job ? send(200, job) : send(404, { error: 'no such job' }); }
+  if (m) {
+    const job = jobs.get(m[1]);
+    if (!job) return send(404, { error: 'no such job' });
+    const { payload: _payload, ...safeJob } = job;
+    return send(200, safeJob);
+  }
   return send(404, { error: 'not found' });
 });
 server.listen(8799, '0.0.0.0', () => console.log('[provisioner] listening on :8799'));

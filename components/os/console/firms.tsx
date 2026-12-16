@@ -43,7 +43,7 @@ export function ConsoleFirms() {
     <div className="space-y-6">
       <PageHeader
         title="Firms"
-        meta={s ? `India server · ${s.free_disk_gb} GB disk and ${(s.free_mem_mb / 1024).toFixed(1)} GB memory free · version ${s.versions[0] || 'none built'}` : 'Each firm runs on its own private instance'}
+        meta={s ? `Shared India server · ${s.free_disk_gb} GB disk and ${(s.free_mem_mb / 1024).toFixed(1)} GB memory free · version ${s.versions[0] || 'none built'}` : 'Each firm runs on its own private instance'}
         actions={<>
           <Button size="sm" variant="ghost" onClick={load} aria-label="Refresh"><RefreshCw className={loading ? 'animate-spin' : ''} /></Button>
           <Button size="sm" asChild><Link href="/console/firms/new"><Plus />Onboard a firm</Link></Button>
@@ -64,7 +64,7 @@ export function ConsoleFirms() {
                 <tr key={f.id} className="hover:bg-muted/40">
                   <td>
                     <Link href={`/console/firms/${f.sub}`} className="font-medium hover:underline">{f.name}</Link>
-                    <div className="text-xs text-muted-foreground">{f.sub}.{DOMAIN_ROOT}</div>
+                    <div className="text-xs text-muted-foreground">{f.deployment_mode === 'gcp' ? `${f.project_id} · ${f.region}` : `${f.sub}.${DOMAIN_ROOT}`}</div>
                   </td>
                   <td><Pill tone={STATUS[f.status].tone}>{STATUS[f.status].label}</Pill>{f.usage?.hold && <div className="mt-1 text-xs text-judgment">{f.usage.hold === 'expired' ? 'License ended' : 'Budget used'}</div>}</td>
                   <td className="tabular-nums">{f.usage ? `${f.usage.active_people ?? 0} of ${f.license?.seats ?? '?'}` : '·'}</td>

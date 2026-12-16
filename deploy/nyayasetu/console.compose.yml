@@ -57,6 +57,8 @@ services:
       NS_PROVISIONER_KEY: ${NS_PROVISIONER_KEY:?}
       NS_DOMAIN_ROOT: ${NS_DOMAIN_ROOT:-nyayasetu.councilgpt.com}
       NS_INR_PER_USD: ${NS_INR_PER_USD:-84}
+      NS_GCP_DEPLOYER_SERVICE_ACCOUNT: ${NS_GCP_DEPLOYER_SERVICE_ACCOUNT:-}
+      NS_GCP_TERRAFORM_STATE_BUCKET: ${NS_GCP_TERRAFORM_STATE_BUCKET:-}
     networks: [int, edge]
     depends_on: { pocketbase: { condition: service_healthy } }
     labels:
@@ -84,10 +86,16 @@ services:
       NS_HOME: ${NS_HOME}
       NS_PROVISIONER_KEY: ${NS_PROVISIONER_KEY}
       NS_DOMAIN_ROOT: ${NS_DOMAIN_ROOT:-nyayasetu.councilgpt.com}
+      NS_GCP_DEPLOYER_SERVICE_ACCOUNT: ${NS_GCP_DEPLOYER_SERVICE_ACCOUNT:-}
+      NS_GCP_TERRAFORM_STATE_BUCKET: ${NS_GCP_TERRAFORM_STATE_BUCKET:-}
+      NS_GCP_GIT_REPO: ${NS_GCP_GIT_REPO:-https://github.com/Vamshi-SM/test-lisa.git}
+      NS_GCP_GIT_REF: ${NS_GCP_GIT_REF:-v5-india-001}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Same path inside and out: compose files name host paths.
       - ${NS_HOME}:${NS_HOME}
+    extra_hosts:
+      - "metadata.google.internal:169.254.169.254"
     networks: [int]
     restart: unless-stopped
 

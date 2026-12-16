@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec > >(tee -a /var/log/nyayasetu-startup.log) 2>&1
+
+mkdir -p /opt/nyayasetu
+chmod 700 /opt/nyayasetu
+cat > /opt/nyayasetu/deployment.json <<'NS_DEPLOYMENT'
+${deployment_json}
+NS_DEPLOYMENT
+chmod 600 /opt/nyayasetu/deployment.json
+
+DEPLOYMENT=/opt/nyayasetu/deployment.json
+PROJECT_ID="$(jq -r '.project_id' "$DEPLOYMENT")"
+BASE_ENV_SECRET="$(jq -r '.base_env_secret' "$DEPLOYMENT")"
+GCP_KEY_SECRET="$(jq -r '.gcp_key_secret' "$DEPLOYMENT")"
+RESULT_SECRET="$(jq -r '.result_secret' "$DEPLOYMENT")"
+
+metadata_token() {
+  curl -fsS -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token \
+    | jq -r '.access_token'
+}
+
+publish_result() {
+  local json="$1" token encoded
+  token="$(metadata_token)" || return 1
+  encoded="$(printf '%s' "$json" | base64 -w0)"
+  curl -fsS -X POST \
+    -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' \
+    --data "{\"payload\":{\"data\":\"$encoded\"}}" \
+    "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$RESULT_SECRET:addVersion" >/dev/null
+}
+
+on_error() {
+  local code=$? line="$1"
+  trap - ERR
+  publish_result "{\"ok\":false,\"error\":\"VM startup failed near line $line (exit $code)\"}" || true
+  echo "[ERROR] Startup failed at line $line. See /var/log/nyayasetu-startup.log" >&2
+  exit "$code"
+}
+trap 'on_error "$LINENO"' ERR
+
+fetch_secret() {
+  local secret="$1" destination="$2" token response attempt
+  for attempt in $(seq 1 180); do
+    token="$(metadata_token)"
+    response="$(curl -sS -H "Authorization: Bearer $token" \
+      "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$secret/versions/latest:access")"
+    if printf '%s' "$response" | jq -e '.payload.data' >/dev/null 2>&1; then
+      printf '%s' "$response" | jq -r '.payload.data' | base64 -d > "$destination"
+      return 0
+    fi
+    sleep 10
+  done
+  echo "Timed out waiting for Secret Manager secret $secret" >&2
+  return 1
+}
+
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v docker >/dev/null 2>&1 \
+  || ! docker compose version >/dev/null 2>&1 \
+  || ! command -v jq >/dev/null 2>&1 \
+  || ! command -v git >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y ca-certificates curl git gnupg jq
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  chmod a+r /etc/apt/keyrings/docker.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+fi
+systemctl enable --now docker
+
+mkdir -p /opt/nyayasetu/secrets
+chmod 700 /opt/nyayasetu/secrets
+fetch_secret "$BASE_ENV_SECRET" /opt/nyayasetu/base.env
+fetch_secret "$GCP_KEY_SECRET" /opt/nyayasetu/secrets/gcp.json
+chmod 600 /opt/nyayasetu/base.env /opt/nyayasetu/secrets/gcp.json
+
+FIRM_SLUG="$(jq -r '.firm_slug' "$DEPLOYMENT")"
+FIRM_NAME="$(jq -r '.firm_name' "$DEPLOYMENT")"
+ADMIN_NAME="$(jq -r '.admin_name' "$DEPLOYMENT")"
+ADMIN_EMAIL="$(jq -r '.admin_email' "$DEPLOYMENT")"
+GIT_REPO="$(jq -r '.git_repo' "$DEPLOYMENT")"
+GIT_REF="$(jq -r '.git_ref' "$DEPLOYMENT")"
+LE_EMAIL="$(jq -r '.letsencrypt_email' "$DEPLOYMENT")"
+LICENSE_JSON="$(jq -c '.license' "$DEPLOYMENT")"
+mkdir -p /opt/nyayasetu/firms /opt/nyayasetu/backups /opt/nyayasetu/traefik
+if [ -d /opt/nyayasetu/src/.git ]; then
+  git -C /opt/nyayasetu/src fetch --depth 1 origin "$GIT_REF"
+  git -C /opt/nyayasetu/src checkout -f FETCH_HEAD
+elif [ ! -e /opt/nyayasetu/src ]; then
+  git clone --depth 1 --branch "$GIT_REF" "$GIT_REPO" /opt/nyayasetu/src
+else
+  echo "Source directory exists but is not a Git checkout" >&2
+  exit 1
+fi
+VERSION="$(git -C /opt/nyayasetu/src rev-parse --short=12 HEAD)"
+printf '%s\n' "$VERSION" > /opt/nyayasetu/src/.ns-version
+
+PUBLIC_IP="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip)"
+export NS_HOME=/opt/nyayasetu
+export NS_TRAEFIK=councilgpt-traefik-1
+export NS_DOMAIN_ROOT="$(printf '%s' "$PUBLIC_IP" | tr '.' '-').sslip.io"
+FIRM_DOMAIN="$FIRM_SLUG.$NS_DOMAIN_ROOT"
+FIRM_URL="https://$FIRM_DOMAIN"
+
+mkdir -p /opt/nyayasetu/traefik/letsencrypt
+touch /opt/nyayasetu/traefik/letsencrypt/acme.json
+chmod 600 /opt/nyayasetu/traefik/letsencrypt/acme.json
+if docker inspect councilgpt-traefik-1 >/dev/null 2>&1; then
+  docker start councilgpt-traefik-1 >/dev/null
+else
+  docker run -d --name councilgpt-traefik-1 --restart unless-stopped \
+    -p 80:80 -p 443:443 \
+    -v /var/run/docker.sock:/var/run/docker.sock:ro \
+    -v /opt/nyayasetu/traefik/letsencrypt:/letsencrypt \
+    traefik:v3.6 \
+    --providers.docker=true \
+    --providers.docker.exposedbydefault=false \
+    --entrypoints.web.address=:80 \
+    --entrypoints.websecure.address=:443 \
+    --certificatesresolvers.le.acme.httpchallenge=true \
+    --certificatesresolvers.le.acme.httpchallenge.entrypoint=web \
+    --certificatesresolvers.le.acme.email="$LE_EMAIL" \
+    --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+fi
+
+cd /opt/nyayasetu/src/deploy/nyayasetu
+if [ -f "/opt/nyayasetu/firms/$FIRM_SLUG/.env" ]; then
+  if ! docker image inspect "nyayasetu-app:$VERSION" >/dev/null 2>&1 \
+    || ! docker image inspect "nyayasetu-pocketbase:$VERSION" >/dev/null 2>&1 \
+    || ! docker image inspect "nyayasetu-engine:$VERSION" >/dev/null 2>&1 \
+    || ! docker image inspect "nyayasetu-voice:$VERSION" >/dev/null 2>&1; then
+    ./ns build
+  fi
+  docker network inspect "ns-$FIRM_SLUG-int" >/dev/null 2>&1 || docker network create "ns-$FIRM_SLUG-int" >/dev/null
+  docker network inspect "ns-$FIRM_SLUG-edge" >/dev/null 2>&1 || docker network create "ns-$FIRM_SLUG-edge" >/dev/null
+  docker compose -p "ns-$FIRM_SLUG" -f "$NS_HOME/src/deploy/nyayasetu/firm.compose.yml" \
+    --env-file "$NS_HOME/base.env" --env-file "$NS_HOME/firms/$FIRM_SLUG/.env" up -d
+  CONSOLE_KEY="$(sed -n 's/^NS_CONSOLE_KEY=//p' "/opt/nyayasetu/firms/$FIRM_SLUG/.env" | tail -1)"
+  VERSION="$(sed -n 's/^NS_VERSION=//p' "/opt/nyayasetu/firms/$FIRM_SLUG/.env" | tail -1)"
+else
+  ./ns build
+  PROVISION="$(./ns provision "$FIRM_SLUG" "$VERSION")"
+  CONSOLE_KEY="$(printf '%s' "$PROVISION" | sed -n 's/.*"console_key":"\([^"]*\)".*/\1/p')"
+fi
+if [ -z "$CONSOLE_KEY" ]; then
+  echo "Firm provision command did not return its console key" >&2
+  exit 1
+fi
+
+if docker inspect ns-causelist >/dev/null 2>&1; then
+  docker start ns-causelist >/dev/null
+else
+  docker run -d --name ns-causelist --restart unless-stopped \
+    --network "ns-$FIRM_SLUG-int" --memory 384m -e PORT=8797 \
+    "nyayasetu-engine:$VERSION" npx tsx src/causelist-server.ts >/dev/null
+fi
+./ns attach
+
+app_ready() {
+  docker exec "ns-$FIRM_SLUG-app" node -e \
+    "fetch('http://127.0.0.1:3000/api/ns/health',{headers:{Authorization:'Bearer '+process.argv[1]}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
+    "$CONSOLE_KEY" >/dev/null 2>&1
+}
+for ((attempt = 0; attempt < 120; attempt += 5)); do
+  app_ready && break
+  sleep 5
+done
+app_ready
+
+FIRM_RESULT="$(docker exec -i "ns-$FIRM_SLUG-app" node --input-type=module - \
+  "$FIRM_SLUG" "$CONSOLE_KEY" "$FIRM_NAME" "$ADMIN_NAME" "$ADMIN_EMAIL" "$LICENSE_JSON" "$VERSION" "$FIRM_URL" "$PUBLIC_IP" <<'NODE'
+const [sub, key, name, adminName, email, licenseText, version, url, externalIp] = process.argv.slice(2);
+const license = JSON.parse(licenseText);
+const headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
+const call = async (path, method, body) => {
+  const response = await fetch('http://127.0.0.1:3000/api/ns' + path, { method, headers, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(path + ': HTTP ' + response.status + ': ' + (data.error || 'request failed'));
+  return data;
+};
+const created = await call('/firm', 'POST', { name, admin: { name: adminName, email }, license });
+await call('/license', 'PUT', license);
+console.log(JSON.stringify({
+  ok: true,
+  version,
+  url,
+  external_ip: externalIp,
+  invite: created.links?.[0] ? { email: created.links[0].email, emailed: created.links[0].emailed, link: created.links[0].link } : null,
+}));
+NODE
+)"
+publish_result "$FIRM_RESULT"
+
+cat > /opt/nyayasetu/deployment-result.txt <<RESULT
+firm_slug=$FIRM_SLUG
+version=$VERSION
+external_ip=$PUBLIC_IP
+url=$FIRM_URL
+RESULT
+chmod 600 /opt/nyayasetu/deployment-result.txt
+echo "NYAYASETU_DEPLOYMENT_FINISHED"
