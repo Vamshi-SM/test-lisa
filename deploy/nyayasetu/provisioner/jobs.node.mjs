@@ -25,7 +25,7 @@ const payload = {
   retry: false,
 };
 
-test('allows a validated dedicated GCP provision job', () => {
+test('allows a validated dedicated GCP provisioning job', () => {
   assert.equal(allowed('gcp-provision', [recordId], payload), true);
 });
 
