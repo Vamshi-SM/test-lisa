@@ -5,7 +5,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Sun, Briefcase, Stamp, Settings2, Inbox, CalendarDays, PanelLeftClose, PanelLeftOpen, LogOut, Users, Check, ChevronsUpDown, Plus, LibraryBig, UserCog, Mic, SunMoon, Sun as SunIcon, Moon, Monitor, Globe, AudioLines } from 'lucide-react';
+import { Sun, Briefcase, Stamp, Settings2, Inbox, CalendarDays, PanelLeftClose, PanelLeftOpen, LogOut, Users, Check, ChevronsUpDown, Plus, LibraryBig, UserCog, Mic, SunMoon, Sun as SunIcon, Moon, Monitor, Globe, AudioLines, BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { pb } from '@/lib/os/pb';
 import { signInOrContinue } from '@/lib/os/sign-in';
@@ -303,6 +303,7 @@ export function SidebarBody({ collapsed = false, onToggle, onNavigate }: { colla
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild><Link href="/conversations" onClick={onNavigate}><AudioLines className="mr-2 size-4" />Recordings</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild><Link href="/docs" onClick={onNavigate}><BookOpen className="mr-2 size-4" />User guide</Link></DropdownMenuItem>
             <DropdownMenuItem asChild><Link href="/settings" onClick={onNavigate}><UserCog className="mr-2 size-4" />Settings</Link></DropdownMenuItem>
             <AppearanceMenu />
             {/* Only demo accounts can switch: a real firm on a demo-mode server never sees the demo users. */}
